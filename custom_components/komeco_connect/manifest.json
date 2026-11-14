@@ -9,5 +9,5 @@
   "issue_tracker": "https://github.com/rubensflinco/komeco-connect/issues",
   "loggers": ["custom_components.komeco_connect"],
   "requirements": ["pycryptodome>=3.21.0", "pycognito>=2024.5.1", "boto3>=1.35.0", "paho-mqtt>=2.1.0"],
-  "version": "2026.11.13.0"
+  "version": "2026.11.14.0"
 }

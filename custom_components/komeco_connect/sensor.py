@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -11,10 +11,12 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature, UnitOfVolume
-from homeassistant.core import HomeAssistant
+from homeassistant.const import UnitOfTemperature, UnitOfVolume, UnitOfVolumeFlowRate
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.restore_state import RestoreEntity
 import homeassistant.util.dt as dt_util
 
 from .const import DOMAIN
@@ -60,12 +62,26 @@ _SHADOW_SENSOR_EXCLUDED: set[str] = {
 _SHADOW_SENSOR_UNITS: dict[str, str] = {
     "temp_current_input": UnitOfTemperature.CELSIUS,
     "temp_current_output": UnitOfTemperature.CELSIUS,
+    # Live shadow reports a dimensionless integer; field tests show ~5 during a
+    # shower which matches L/min on KO-series heaters (not the daily dataset).
+    "water_flow_current": UnitOfVolumeFlowRate.LITERS_PER_MINUTE,
 }
 
 _SHADOW_SENSOR_DEVICE_CLASS: dict[str, SensorDeviceClass] = {
     "temp_current_input": SensorDeviceClass.TEMPERATURE,
     "temp_current_output": SensorDeviceClass.TEMPERATURE,
+    "water_flow_current": SensorDeviceClass.VOLUME_FLOW_RATE,
 }
+
+_SHADOW_SENSOR_STATE_CLASS: dict[str, SensorStateClass] = {
+    "water_flow_current": SensorStateClass.MEASUREMENT,
+}
+
+# Fallback m³ gas per liter of water when month dataset ratio is unavailable.
+# Observed on RuGiu KO 38D: ~3.16 m³ / 1718 L ≈ 0.00184.
+_DEFAULT_GAS_M3_PER_LITER = 0.00184
+_LIVE_TICK_SECONDS = 5
+_LIVE_MAX_GAP_SECONDS = 120
 
 
 async def async_setup_entry(
@@ -131,7 +147,69 @@ async def async_setup_entry(
             ]
         )
 
+    # Live totals for Energy dashboard: getDataset today/month only refresh in
+    # cloud batches (often end-of-day), while water_flow_current updates via MQTT.
+    entities.extend(
+        [
+            KomecoRealtimeWaterTotalSensor(coordinator),
+            KomecoRealtimeGasTotalSensor(coordinator),
+        ]
+    )
+
     async_add_entities(entities)
+
+
+def _coerce_bool(value: Any) -> bool | None:
+    """Convert bool-like shadow values into bool."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "on", "yes"}:
+            return True
+        if normalized in {"0", "false", "off", "no"}:
+            return False
+    return None
+
+
+def _shadow_reported(coordinator) -> dict[str, Any]:
+    reported = coordinator.data.get("shadow_reported", {})
+    return reported if isinstance(reported, dict) else {}
+
+
+def _flow_liters_per_minute(coordinator) -> float:
+    """Return live water flow in L/min when water is flowing."""
+    reported = _shadow_reported(coordinator)
+    if _coerce_bool(reported.get("state_water")) is False:
+        return 0.0
+    raw = reported.get("water_flow_current")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if value <= 0:
+        return 0.0
+    return value
+
+
+def _gas_m3_per_liter(coordinator) -> float:
+    """Estimate gas intensity (m³/L) from month dataset, else fallback."""
+    month = coordinator.data.get("month_usage", {})
+    if isinstance(month, dict):
+        gas = month.get("gas_consumption_m3")
+        water = month.get("water_l")
+        if (
+            isinstance(gas, (int, float))
+            and isinstance(water, (int, float))
+            and not isinstance(gas, bool)
+            and not isinstance(water, bool)
+            and water >= 10
+            and gas > 0
+        ):
+            return float(gas) / float(water)
+    return _DEFAULT_GAS_M3_PER_LITER
 
 
 class KomecoLastCommandSensor(KomecoEntity, SensorEntity):
@@ -231,6 +309,7 @@ class KomecoShadowValueSensor(KomecoEntity, SensorEntity):
         self._attr_icon = _SHADOW_SENSOR_ICONS.get(key, "mdi:gauge")
         self._attr_native_unit_of_measurement = _SHADOW_SENSOR_UNITS.get(key)
         self._attr_device_class = _SHADOW_SENSOR_DEVICE_CLASS.get(key)
+        self._attr_state_class = _SHADOW_SENSOR_STATE_CLASS.get(key)
         if key == "mode":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -411,4 +490,132 @@ class KomecoPeriodUsageSensor(KomecoEntity, SensorEntity):
             value = totals.get(src_key)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 attrs[attr_key] = value
+        return attrs
+
+
+class KomecoRealtimeIntegratorSensor(KomecoEntity, RestoreEntity, SensorEntity):
+    """Base for live cumulative volume sensors integrated from shadow flow."""
+
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _metric_attr: str = "flow_lpm"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._total = 0.0
+        self._last_tick: datetime | None = None
+        self._last_rate = 0.0
+
+    async def async_added_to_hass(self) -> None:
+        """Restore previous total and start the integration tick."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state not in (None, "unknown", "unavailable"):
+            try:
+                restored = float(last.state)
+            except (TypeError, ValueError):
+                restored = None
+            if restored is not None and restored >= 0:
+                self._total = restored
+        self._last_tick = dt_util.utcnow()
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass,
+                self._async_tick,
+                timedelta(seconds=_LIVE_TICK_SECONDS),
+            )
+        )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Integrate immediately on shadow updates (MQTT), then publish."""
+        self._integrate(dt_util.utcnow())
+        super()._handle_coordinator_update()
+
+    @callback
+    def _async_tick(self, now: datetime) -> None:
+        """Periodic integration so steady flow still accumulates."""
+        self._integrate(now if now.tzinfo else dt_util.as_utc(now))
+        self.async_write_ha_state()
+
+    def _rate_per_minute(self) -> float:
+        """Return the instantaneous rate used for integration (override)."""
+        raise NotImplementedError
+
+    def _integrate(self, now: datetime) -> None:
+        if self._last_tick is None:
+            self._last_tick = now
+            self._last_rate = self._rate_per_minute()
+            return
+        elapsed = (now - self._last_tick).total_seconds()
+        self._last_tick = now
+        rate = self._rate_per_minute()
+        self._last_rate = rate
+        if elapsed <= 0 or elapsed > _LIVE_MAX_GAP_SECONDS or rate <= 0:
+            return
+        self._total += rate * (elapsed / 60.0)
+
+    @property
+    def native_value(self) -> float:
+        """Return cumulative volume."""
+        return round(self._total, 3)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose live rate used by the integrator."""
+        return {
+            "source": "shadow_flow_integral",
+            self._metric_attr: round(self._last_rate, 4),
+            "tick_seconds": _LIVE_TICK_SECONDS,
+        }
+
+
+class KomecoRealtimeWaterTotalSensor(KomecoRealtimeIntegratorSensor):
+    """Ever-increasing water volume integrated from water_flow_current (L/min)."""
+
+    _attr_name = "Water Consumption Live"
+    _attr_icon = "mdi:water-plus"
+    _attr_native_unit_of_measurement = UnitOfVolume.LITERS
+    _attr_device_class = SensorDeviceClass.WATER
+    _metric_attr = "flow_lpm"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.api.device_id}_water_consumption_live"
+
+    def _rate_per_minute(self) -> float:
+        return _flow_liters_per_minute(self.coordinator)
+
+
+class KomecoRealtimeGasTotalSensor(KomecoRealtimeIntegratorSensor):
+    """Ever-increasing gas volume estimated while flame is on.
+
+    Uses live water flow × (month gas / month water) so Energy gets a near-realtime
+    gas curve even though Komeco only publishes official totals via getDataset.
+    """
+
+    _attr_name = "Gas Consumption Live"
+    _attr_icon = "mdi:fire"
+    _attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
+    _attr_device_class = SensorDeviceClass.GAS
+    _metric_attr = "gas_m3_per_min"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.api.device_id}_gas_consumption_live"
+
+    def _rate_per_minute(self) -> float:
+        reported = _shadow_reported(self.coordinator)
+        if _coerce_bool(reported.get("state_flame")) is not True:
+            return 0.0
+        flow = _flow_liters_per_minute(self.coordinator)
+        if flow <= 0:
+            return 0.0
+        return flow * _gas_m3_per_liter(self.coordinator)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose rate and gas/water intensity used for the estimate."""
+        attrs = super().extra_state_attributes
+        attrs["gas_m3_per_liter"] = round(_gas_m3_per_liter(self.coordinator), 6)
+        attrs["estimate"] = True
         return attrs

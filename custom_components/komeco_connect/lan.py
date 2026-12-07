@@ -29,7 +29,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from .api import _as_bool, _as_int
+from .utils import _as_bool, _as_int
 
 _LOGGER = logging.getLogger(__name__)
 

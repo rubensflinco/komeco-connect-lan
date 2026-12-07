@@ -2,28 +2,29 @@
   "config": {
     "step": {
       "user": {
-        "title": "Komeco Connect",
-        "description": "Use your Komeco account email and password. Supported devices are auto-discovered (currently gas heater only).",
+        "title": "Komeco Connect LAN",
+        "description": "Configure your Komeco device directly over your local network (100% LAN mode, no internet required).",
         "data": {
-          "email": "Email",
-          "password": "Password"
+          "lan_host": "LAN host / IP",
+          "lan_port": "LAN port",
+          "lan_ssl": "Use HTTPS",
+          "device_name": "Device name",
+          "device_type": "Device type"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to Komeco API",
-      "invalid_auth": "Authentication failed",
-      "no_devices": "No supported Komeco device was found for this integration",
+      "lan_host_required": "LAN host / IP is required",
+      "lan_unreachable": "LAN host did not answer the local protocol",
       "unknown": "Unexpected error"
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Komeco Connect options",
-        "description": "Cloud works with the official Connect Komeco account. LAN mode is experimental: stock heaters usually have no inbound LAN API yet. Use Auto to prefer LAN when a local bridge answers, otherwise keep using the cloud.",
+        "title": "Komeco Connect LAN options",
+        "description": "Update the local network host, port, or TLS setting for your Komeco device.",
         "data": {
-          "connection_mode": "Connection mode",
           "lan_host": "LAN host / IP",
           "lan_port": "LAN port",
           "lan_ssl": "Use HTTPS"
@@ -31,8 +32,8 @@
       }
     },
     "error": {
-      "lan_host_required": "LAN host is required for LAN or Auto mode",
-      "lan_unreachable": "LAN host did not answer the experimental local protocol",
+      "lan_host_required": "LAN host / IP is required",
+      "lan_unreachable": "LAN host did not answer the local protocol",
       "unknown": "Unexpected error"
     }
   }

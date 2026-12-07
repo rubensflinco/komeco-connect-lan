@@ -1,57 +1,30 @@
-"""Constants for the Komeco Connect integration."""
+"""Constants for the Komeco Connect LAN integration."""
 
 from datetime import timedelta
 
 DOMAIN = "komeco_connect"
 
-CONF_EMAIL = "email"
-CONF_PASSWORD = "password"
-CONF_REFRESH_TOKEN = "refresh_token"
+# Device identity & LAN configuration
 CONF_DEVICE_ID = "device_id"
-CONF_PLACE_ID = "place_id"
-CONF_ID_TOKEN = "id_token"
-CONF_ACCESS_TOKEN = "access_token"
-CONF_SUB = "sub"
-
-# LAN / transport options (config entry options)
+CONF_DEVICE_NAME = "device_name"
+CONF_DEVICE_TYPE = "device_type"
 CONF_CONNECTION_MODE = "connection_mode"
 CONF_LAN_HOST = "lan_host"
 CONF_LAN_PORT = "lan_port"
 CONF_LAN_SSL = "lan_ssl"
 
-CONNECTION_MODE_CLOUD = "cloud"
 CONNECTION_MODE_LAN = "lan"
-CONNECTION_MODE_AUTO = "auto"
-CONNECTION_MODES = (
-    CONNECTION_MODE_CLOUD,
-    CONNECTION_MODE_LAN,
-    CONNECTION_MODE_AUTO,
-)
-DEFAULT_CONNECTION_MODE = CONNECTION_MODE_CLOUD
+CONNECTION_MODES = (CONNECTION_MODE_LAN,)
+DEFAULT_CONNECTION_MODE = CONNECTION_MODE_LAN
 DEFAULT_LAN_PORT = 80
 
 PLATFORMS = ["water_heater", "switch", "number", "select", "sensor", "binary_sensor"]
 
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
 
-AWS_REGION = "us-east-1"
-AWS_SERVICE = "execute-api"
-AWS_IOT_DATA_SERVICE = "iotdata"
-COGNITO_USER_POOL_ID = "us-east-1_puOF9gPhT"
-COGNITO_CLIENT_ID = "hblm0vu86a95plht5dgvgvjtk"
-COGNITO_IDENTITY_POOL_ID = "us-east-1:7894260e-cd04-4bec-8f99-280395d7fb5f"
-COGNITO_UHASH_PASSPHRASE = "KomecoIotPlatformAPI"
+DEVICE_TYPE_GAS_HEATER = 4
 
-ENDPOINTS = {
-    "prod-device": "https://ra6bfq1k32.execute-api.us-east-1.amazonaws.com/prod",
-    "prod-command": "https://1gjj9ktxm0.execute-api.us-east-1.amazonaws.com/prod",
-    "prod-commandHistory": "https://cnywguj5vj.execute-api.us-east-1.amazonaws.com/prod",
-    "prod-dataset": "https://8p3agv1oz4.execute-api.us-east-1.amazonaws.com/prod",
-    "prod-places": "https://0qgaonfab8.execute-api.us-east-1.amazonaws.com/prod",
-}
-
-IOT_DATA_ENDPOINT = "https://a81xba68rb3e-ats.iot.us-east-1.amazonaws.com"
-
+# Extensible registry for community-contributed Komeco device types.
 DEVICE_TYPE_LABELS: dict[int, str] = {
     1: "Sistemas fotovoltaicos",
     2: "Ar condicionado",
@@ -68,5 +41,6 @@ DEVICE_TYPE_LABELS: dict[int, str] = {
     17: "Iluminacao de Piscina",
 }
 
-# Current implementation support. Expand this set as new platforms are added.
-SUPPORTED_DEVICE_TYPES: set[int] = {4}
+# Current implementation support: Gas Water Heater only.
+# Expand this set as community contributors map and add more Komeco devices over LAN.
+SUPPORTED_DEVICE_TYPES: set[int] = {DEVICE_TYPE_GAS_HEATER}

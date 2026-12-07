@@ -1,116 +1,37 @@
-# Komeco Connect (Home Assistant Custom Integration)
+# Komeco Connect LAN (`komeco-connect-lan`)
 
-Unofficial Home Assistant integration for Komeco devices.
+**100% LAN-only** Home Assistant Add-on & Local Integration for Komeco devices — **zero internet or cloud dependency**.
 
-## Disclaimer
+> [!NOTE]
+> **Project Pivot**: This project has been converted from a cloud-dependent integration to a **100% local (LAN) architecture**.
+> Legacy cloud/AWS code has been disabled and archived in [`docs/legacy_cloud_reference/`](docs/legacy_cloud_reference/README.md) strictly for historical reference.
 
-- This project is unofficial and not affiliated with Komeco.
-- It is based on reverse engineering of app/backend behavior and may break if backend contracts change.
-- Use at your own risk.
+## Scope & Open-Source Roadmap
 
-## Features
+- **Primary Device**: **Komeco Gas Water Heater** (`Aquecedor a gás`, `device_type = 4`).
+- **Community Extensible**: Built with a modular device registry (`custom_components/komeco_connect/const.py` and `komeco_connect_lan/app/main.py`) so community contributors can map and add other Komeco Wi-Fi devices over LAN.
 
-- Email/password setup flow (device auto-discovery).
-- Architecture prepared for multiple Komeco device types.
-- Control entities:
-  - `water_heater` with `switch` and `temp_set`.
-  - `switch` for power.
-  - `number` for `temp_set` and model-dependent `zero_cold_water_mode`.
-  - app-style temperature presets, with five editable preset values and a `Temperature Preset` select.
-  - `binary_sensor` for model-dependent `zero_cold_water_mode_status`.
-- Telemetry entities from AWS IoT shadow (model-dependent), including:
-  - connectivity
-  - flame/motor/water/antifreeze states
-  - temperatures (inlet/outlet/setpoint)
-  - flow, productivity, mode, error code
-- Gas and water consumption:
-  - "Last Use" gas (`m³`) and water (liters) from the newest `/getGasHeaterUse` session bucket, with usage time and ignition count as attributes
-  - "Today" and "This Month" totals aggregated from `/getDataset?name=daily`, exposed as `gas`/`water` device-class sensors (`TOTAL_INCREASING`) so they feed the HA Energy dashboard
-- Realtime MQTT-over-WebSocket shadow updates for near-instant state changes.
-- Polling fallback (`30s` default) for resilience.
-- **Experimental LAN transport** (options → connection mode):
-  - `cloud` (default): same as before
-  - `auto`: prefer LAN when a local bridge answers the experimental protocol, otherwise cloud
-  - `lan`: LAN only (fails if the host does not speak the local protocol)
-  - Diagnostic entities: `Connection Transport`, `LAN Reachable`
-  - Services: `komeco_connect.probe_lan`, `komeco_connect.discover_lan`
+## Project Structure
 
-## Experimental LAN protocol
+- [`komeco_connect_lan/`](komeco_connect_lan/DOCS.md) — Home Assistant Add-on (`config.yaml`, `Dockerfile`, `run.sh`, `app/main.py`).
+- [`repository.yaml`](repository.yaml) — Home Assistant Add-on Store repository descriptor.
+- [`custom_components/komeco_connect/`](custom_components/komeco_connect/manifest.json) — Local-polling Home Assistant integration (`iot_class: local_polling`).
+- [`tools/lan_mapper.py`](tools/lan_mapper.py) — Zero-dependency LAN discovery & reverse-engineering mapper (Hi-Flying UDP `48899`, Tuya UDP `6666`/`6667`, IoT TCP port scan).
+- [`.agents/`](.agents/learnings/README.md) — AI agent rules, skills (`lan-reverse-engineering`, `ha-addon-development`), and continuous learnings.
+- [`docs/legacy_cloud_reference/`](docs/legacy_cloud_reference/README.md) — Disabled historical cloud implementation (reference only).
 
-Stock Connect Komeco gas heaters (HF-LPT130B class modules) appear to talk **outbound to AWS IoT only**. Community captures have not found a stable inbound HTTP/MQTT control API on the heater itself.
+## LAN Reverse Engineering & Discovery
 
-This integration therefore defines an **experimental local protocol** (same command shape as the cloud API) intended for a future local bridge / firmware:
+To map your Komeco device on your local network:
 
-- `GET /api/v1/state` → JSON state (`shadow_reported` / `command_values` / …)
-- `POST /api/v1/command` → `{"switch": true, "temp_set": 40, ...}`
-- Alternate paths: `/komeco/state`, `/komeco/command`, `/api/state`, `/state`, …
-- Optional TCP JSON-lines on ports such as `8899` (`{"type":"get_state"}` / `{"type":"command","payload":{...}}`)
-
-Until a device or bridge answers that protocol, leave **Connection mode = Cloud** (or Auto with no host).
-
-## Value Source Priority
-
-For control state fields (`switch`, `temp_set`, `zero_cold_water_mode`, `zero_cold_water_mode_status`), the integration resolves values in this order:
-
-1. AWS IoT Device Shadow `state.reported` (or LAN reported state when transport is LAN)
-2. `getGasHeaterParamsDash`
-3. Latest `commandHistory-get` entry
-
-Short command overrides are applied to reduce flicker from delayed history refreshes.
-
-## Installation (HACS - Recommended)
-
-1. In Home Assistant, open **HACS -> Integrations -> Custom repositories**.
-2. Add `https://github.com/rubensflinco/komeco-connect` as type **Integration** (or upstream `cunhacf/komeco-connect` once the LAN PR is merged).
-3. Search for **Komeco Connect** in HACS and install.
-4. Restart Home Assistant.
-5. Go to **Settings -> Devices & Services -> Add Integration**.
-6. Add **Komeco Connect** and enter email/password.
-7. Optional: open the integration **Configure** menu to set LAN host / connection mode.
-
-## Manual Installation (test ZIP)
-
-1. Download `komeco_connect-YYYY.MM.DD.N.zip` from [Releases](https://github.com/rubensflinco/komeco-connect/releases) (or build with `python scripts/build_ha_package.py`).
-2. Unzip so you get `custom_components/komeco_connect/` inside your HA config directory.
-3. Restart Home Assistant.
-4. Add the integration as above.
-
-## Token Handling
-
-- `id_token`, `access_token`, `refresh_token`, and `sub` are stored in config entry data.
-- Password is also stored so the integration can recover automatically if Cognito refresh token becomes invalid.
-- IAM credentials are fetched from Cognito Identity and refreshed automatically.
-
-## Debug Logging
-
-Add this to `configuration.yaml` to enable integration debug logs:
-
-```yaml
-logger:
-  logs:
-    custom_components.komeco_connect: debug
+```bash
+python tools/lan_mapper.py --subnet auto
 ```
 
-Debug coverage includes:
+Follow the full workflow in [`.agents/skills/lan-reverse-engineering/SKILL.md`](.agents/skills/lan-reverse-engineering/SKILL.md) and record all findings in [`.agents/learnings/komeco-gas-heater-lan.md`](.agents/learnings/komeco-gas-heater-lan.md).
 
-- config flow auth/discovery
-- token refresh/login recovery
-- AWS JSON and SigV4 request lifecycle (without dumping secrets)
-- shadow candidate selection/failover
-- coordinator polling, command overrides, and token persistence
-- realtime MQTT connect/subscribe/reconnect/message handling
-- LAN probe / discovery / transport selection
+## Running Tests
 
-## Known Limitations
-
-- Some models do not expose `zero_cold_water_mode` fields in cloud shadow/history; these entities will be unavailable.
-- Presets are local settings in the official app, not cloud/device fields. Home Assistant starts with the same defaults and persists its own edits independently from the app.
-- The raw shadow `mode` value is exposed as `Device Mode Code`; the official app does not interpret this firmware value, and it is unrelated to temperature presets.
-- "Last Use" consumption entities represent the newest completed heater-use session, not a lifetime cumulative total.
-- "Today"/"This Month" totals are summed over `/getDataset?name=daily` buckets using the device's local-clock day/month window; they reset at the period rollover.
-- Dataset field names are misleading: `gas_consumption_m3_s` is a **total in m³** per bucket (not m³/s) and `water_L_s` is **total liters** (not L/s). The `_s` reads as "sum".
-- The raw shadow `consumption_gas`/`consumption_water` fields are vestigial — the official app only references them in mock data and live devices report a constant `1`, so they are no longer surfaced as sensors.
-- A successful empty period dataset is exposed as zero consumption; request failures remain unavailable.
-- Backend command endpoint path is `send-commmand` (three `m`) and must remain unchanged.
-- `tuyaId` seen in metadata is not directly usable for local Tuya control in this integration.
-- **LAN mode is experimental.** Stock KO 38D Prime Wi‑Fi units scanned on a typical home LAN did not expose inbound control ports; true offline control needs a discovered local protocol or a local bridge that speaks the experimental API above.
+```bash
+python -m unittest discover -s tests -v
+```

@@ -1,0 +1,30 @@
+name: "Komeco Connect LAN"
+description: "100% local (LAN-only) Home Assistant Add-on for Komeco devices (starting with Gas Water Heater)."
+version: "2026.12.6"
+slug: "komeco_connect_lan"
+init: false
+host_network: true
+arch:
+  - amd64
+  - aarch64
+  - armv7
+  - armhf
+  - i386
+startup: services
+boot: auto
+options:
+  lan_host: ""
+  lan_port: 80
+  lan_ssl: false
+  device_type: "gas_heater"
+  scan_interval: 30
+  discovery_on_start: true
+  log_level: "info"
+schema:
+  lan_host: str
+  lan_port: port
+  lan_ssl: bool
+  device_type: list(gas_heater)
+  scan_interval: int(5,3600)
+  discovery_on_start: bool
+  log_level: list(debug|info|warning|error)

@@ -3,7 +3,8 @@
 ## Baseline Knowledge (from project history & `docs/legacy_cloud_reference/`)
 
 ### Hardware & Wi-Fi Module
-- **Known Module Class**: Hi-Flying `HF-LPT130B` (seen on stock Connect Komeco gas heaters such as KO 38D Prime Wi-Fi).
+- **Confirmed Model**: Komeco **KO 38D Prime GN** (`KO38DPRIME1BFGN1`, batch `20250101`, `VW/005`, serial `001780`).
+- **Known Module Class**: Hi-Flying `HF-LPT130B` (MAC OUI `D4:27:87`).
 - **Historical Metadata Note**: `tuyaId` was observed in cloud device metadata, though it was not directly usable as a standard local Tuya device in earlier tests.
 - **Stock Network Behavior Observed Previously**:
   - Stock units scanned on a typical home LAN appeared to talk **outbound to AWS IoT** only and did not expose an obvious inbound HTTP/MQTT control API on ports `80/443/1883/8883/8899/8080/8000/502/10001`.
